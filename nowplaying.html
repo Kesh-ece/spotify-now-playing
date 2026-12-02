@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kesh-Stereo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+  /* ---- config ---------------------------------------------------------- */
+  :root{
+    --accent:#8a8f98;            /* recomputed per album from the cover art */
+    --ink:#ffffff;
+    --ink-dim:rgba(255,255,255,.62);
+    --ink-faint:rgba(255,255,255,.34);
+    --bg:#0a0a0b;
+  }
+
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{
+    background:var(--bg);
+    color:var(--ink);
+    font-family:"Schibsted Grotesk",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+    overflow:hidden;
+    cursor:none;                 /* kiosk: hide pointer */
+    -webkit-font-smoothing:antialiased;
+  }
+
+  /* ambient wash derived from the album art ------------------------------ */
+  .ambient{
+    position:fixed; inset:-12%;
+    background-size:cover; background-position:center;
+    filter:blur(70px) saturate(1.55) brightness(.62);
+    transform:scale(1.18);
+    transition:background-image .9s ease, opacity .9s ease;
+    opacity:0;
+    z-index:0;
+  }
+  .ambient.on{opacity:1}
+  .vignette{
+    position:fixed; inset:0; z-index:1; pointer-events:none;
+    background:
+      radial-gradient(140% 120% at 30% 35%, transparent 30%, rgba(0,0,0,.55) 100%),
+      linear-gradient(180deg, rgba(0,0,0,.20), rgba(0,0,0,.50));
+  }
+
+  /* main layout ---------------------------------------------------------- */
+  .stage{
+    position:relative; z-index:2;
+    height:100%; width:100%;
+    display:grid;
+    grid-template-columns:minmax(0,46%) minmax(0,54%);
+    align-items:center;
+    gap:clamp(28px,4.5vw,90px);
+    padding:clamp(28px,5vh,72px) clamp(34px,5vw,90px);
+  }
+
+  /* artwork -------------------------------------------------------------- */
+  .art-wrap{justify-self:end; display:flex; align-items:center; justify-content:center; height:100%; width:100%}
+  .art{
+    position:relative;
+    aspect-ratio:1/1;
+    height:min(74vh, 46vw);
+    border-radius:18px;
+    overflow:hidden;
+    background:#15151a;
+    box-shadow:
+      0 2px 0 rgba(255,255,255,.06) inset,
+      0 40px 90px -24px rgba(0,0,0,.85),
+      0 8px 30px -10px rgba(0,0,0,.6);
+    transition:transform .55s cubic-bezier(.16,.84,.27,1), opacity .45s ease;
+  }
+  .art img{width:100%; height:100%; object-fit:cover; display:block}
+  .art.paused{transform:scale(.965); filter:saturate(.85) brightness(.9)}
+  /* track-change swipe: snappy exit left, then enter from the right */
+  .art.swap-out{transition:transform .3s ease-in, opacity .26s ease-in;
+    transform:translateX(-9%) scale(.94); opacity:0}
+  .art.swap-pre{transition:none; transform:translateX(9%) scale(.94); opacity:0}
+
+  /* info column ---------------------------------------------------------- */
+  .info{min-width:0; display:flex; flex-direction:column; justify-content:center; gap:clamp(14px,2.4vh,26px);
+    transition:opacity .34s ease, transform .42s cubic-bezier(.16,.84,.27,1)}
+  .info.text-out{opacity:0; transform:translateX(-16px)}
+  .eyebrow{
+    display:flex; align-items:center; gap:10px;
+    font-size:clamp(11px,1.05vw,15px);
+    font-weight:600; letter-spacing:.22em; text-transform:uppercase;
+    color:var(--ink-faint);
+  }
+  .eyebrow .dot{
+    width:8px; height:8px; border-radius:50%;
+    background:var(--accent);
+    box-shadow:0 0 14px var(--accent);
+    animation:pulse 2.4s ease-in-out infinite;
+  }
+  .eyebrow.paused .dot{animation:none; background:var(--ink-faint); box-shadow:none}
+  @keyframes pulse{0%,100%{opacity:.45; transform:scale(.85)}50%{opacity:1; transform:scale(1.15)}}
+
+  .title{
+    font-weight:700;
+    font-size:clamp(34px,5.0vw,86px);
+    line-height:1.02; letter-spacing:-.015em;
+    /* clamp to 3 lines so long titles never blow up the layout */
+    display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden;
+  }
+  .artist{font-weight:500; font-size:clamp(20px,2.3vw,40px); color:var(--ink-dim); line-height:1.1;
+    display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden}
+  .album{font-weight:500; font-size:clamp(13px,1.25vw,21px); color:var(--ink-faint);
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+
+  /* progress ------------------------------------------------------------- */
+  .progress{margin-top:clamp(6px,1.2vh,16px)}
+  .track{height:6px; border-radius:99px; background:rgba(255,255,255,.16); overflow:hidden}
+  .fill{height:100%; width:0%; border-radius:99px;
+    background:linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 55%, white));
+    transition:width .25s linear; box-shadow:0 0 18px -2px var(--accent)}
+  .times{display:flex; justify-content:space-between; margin-top:10px;
+    font-variant-numeric:tabular-nums; font-size:clamp(12px,1.1vw,18px); color:var(--ink-dim); font-weight:500}
+
+  /* bottom row: volume + decorative meter -------------------------------- */
+  .footer{display:flex; align-items:center; gap:clamp(16px,2vw,30px); margin-top:clamp(8px,1.4vh,18px)}
+  .volume{display:flex; align-items:center; gap:12px; min-width:0}
+  .volume svg{width:22px; height:22px; flex:0 0 auto; opacity:.7}
+  .vol-track{width:clamp(90px,9vw,160px); height:5px; border-radius:99px; background:rgba(255,255,255,.16); overflow:hidden}
+  .vol-fill{height:100%; width:60%; background:var(--ink-dim); border-radius:99px; transition:width .25s ease}
+  .vol-num{font-variant-numeric:tabular-nums; font-size:clamp(12px,1.05vw,17px); color:var(--ink-faint); font-weight:500}
+
+  .meter{display:flex; align-items:flex-end; gap:4px; height:26px; margin-left:auto; opacity:.55}
+  .meter.off{display:none}
+  .meter span{width:4px; border-radius:2px; background:var(--accent); height:30%;
+    animation:eq 1s ease-in-out infinite}
+  .meter.paused span{animation-play-state:paused; height:18%}
+  .meter span:nth-child(1){animation-delay:-.1s}
+  .meter span:nth-child(2){animation-delay:-.5s}
+  .meter span:nth-child(3){animation-delay:-.9s}
+  .meter span:nth-child(4){animation-delay:-.3s}
+  .meter span:nth-child(5){animation-delay:-.7s}
+  .meter span:nth-child(6){animation-delay:-.2s}
+  .meter span:nth-child(7){animation-delay:-.6s}
+  @keyframes eq{0%,100%{height:22%}50%{height:100%}}
+
+  /* idle / disconnected screen ------------------------------------------- */
+  .idle{
+    position:fixed; inset:0; z-index:3;
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:18px;
+    text-align:center; background:radial-gradient(120% 100% at 50% 40%, #161620, #08080a 70%);
+    transition:opacity .6s ease; opacity:0; pointer-events:none;
+  }
+  .idle.on{opacity:1}
+  .idle .mark{font-size:clamp(34px,5vw,72px); font-weight:800; letter-spacing:-.02em}
+  .idle .sub{font-size:clamp(15px,1.6vw,24px); color:var(--ink-faint); font-weight:500; letter-spacing:.04em}
+  .conn{position:fixed; right:18px; bottom:14px; z-index:4; font-size:12px; color:var(--ink-faint);
+    display:flex; align-items:center; gap:7px; opacity:.0; transition:opacity .3s}
+  .conn.show{opacity:.8}
+  .conn .led{width:7px;height:7px;border-radius:50%;background:#e0564f}
+
+  @media (prefers-reduced-motion:reduce){
+    .eyebrow .dot,.meter span{animation:none}
+    .ambient,.fill,.art,.info{transition:none}
+  }
+  /* portrait: cover on top, info centered below, aligned to the cover width */
+  @media (max-aspect-ratio:1/1){
+    .stage{
+      grid-template-columns:1fr;
+      grid-template-rows:auto auto;
+      align-content:center;
+      justify-items:center;
+      gap:clamp(28px,4.5vh,60px);
+      padding:clamp(40px,6vh,96px) clamp(26px,7vw,72px);
+    }
+    .art-wrap{height:auto; width:100%}
+    .art{height:auto; width:min(82vw,52vh); border-radius:22px}
+
+    /* the info column is pinned to the cover's width so the bar/footer line up */
+    .info{width:min(82vw,52vh); align-items:center; text-align:center; gap:clamp(14px,2.2vh,28px)}
+    .eyebrow{justify-content:center; font-size:clamp(12px,1.9vw,18px)}
+    .title{font-size:clamp(40px,7vw,82px); -webkit-line-clamp:2}
+    .artist{font-size:clamp(22px,4vw,46px); -webkit-line-clamp:2}
+    .album{font-size:clamp(15px,2.4vw,26px)}
+    .times{font-size:clamp(14px,2.4vw,22px); margin-top:12px}
+    .progress{width:100%}
+    .footer{width:100%; justify-content:center; gap:clamp(18px,5vw,44px)}
+    .volume svg{width:26px; height:26px}
+    .vol-track{width:clamp(110px,24vw,220px); height:6px}
+    .vol-num{font-size:clamp(13px,2vw,18px)}
+    .meter{margin-left:0; height:30px}
+    .meter span{width:5px}
+  }
+</style>
+</head>
+<body>
+  <div class="ambient" id="ambient"></div>
+  <div class="vignette"></div>
+
+  <main class="stage" id="stage">
+    <div class="art-wrap">
+      <div class="art" id="artCard"><img id="art" alt="" crossorigin="anonymous"></div>
+    </div>
+    <section class="info">
+      <div class="eyebrow" id="eyebrow"><span class="dot"></span><span id="eyebrowText">Now Playing</span></div>
+      <h1 class="title" id="title">—</h1>
+      <div class="artist" id="artist"></div>
+      <div class="album" id="album"></div>
+
+      <div class="progress">
+        <div class="track"><div class="fill" id="fill"></div></div>
+        <div class="times"><span id="elapsed">0:00</span><span id="remaining">-0:00</span></div>
+      </div>
+
+      <div class="footer">
+        <div class="volume">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a9 9 0 0 1 0 14"/></svg>
+          <div class="vol-track"><div class="vol-fill" id="volFill"></div></div>
+          <span class="vol-num" id="volNum"></span>
+        </div>
+        <div class="meter" id="meter"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+      </div>
+    </section>
+  </main>
+
+  <div class="idle on" id="idle">
+    <div class="mark">Kesh-Stereo</div>
+    <div class="sub" id="idleSub">Ready to play</div>
+  </div>
+
+  <div class="conn" id="conn"><span class="led"></span><span>reconnecting…</span></div>
+
+<script>
+"use strict";
+/* ===================== CONFIG ===================== */
+const API_HOST   = location.hostname && location.protocol !== "file:" ? location.hostname : "localhost";
+const API_BASE   = `http://${API_HOST}:3678`;        // go-librespot server address
+const WS_URL     = `ws://${API_HOST}:3678/events`;
+const SHOW_METER = true;                              // decorative equalizer (not real audio FFT)
+/* ================================================= */
+
+const $ = (id) => document.getElementById(id);
+const ui = {
+  ambient:$("ambient"), art:$("art"), artCard:$("artCard"),
+  title:$("title"), artist:$("artist"), album:$("album"),
+  fill:$("fill"), elapsed:$("elapsed"), remaining:$("remaining"),
+  volFill:$("volFill"), volNum:$("volNum"),
+  eyebrow:$("eyebrow"), eyebrowText:$("eyebrowText"), meter:$("meter"),
+  idle:$("idle"), idleSub:$("idleSub"), conn:$("conn"),
+  info:document.querySelector(".info"),
+};
+if (!SHOW_METER) ui.meter.classList.add("off");
+const REDUCED = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+let cur = {                       // playback clock + current track
+  uri:null, durationMs:0, positionMs:0, anchorTs:performance.now(),
+  paused:true, stopped:true, haveTrack:false,
+};
+
+const fmt = (ms) => {
+  if (!isFinite(ms) || ms < 0) ms = 0;
+  const s = Math.floor(ms/1000), m = Math.floor(s/60);
+  return m + ":" + String(s%60).padStart(2,"0");
+};
+const livePos = () => cur.paused ? cur.positionMs
+  : Math.min(cur.durationMs || Infinity, cur.positionMs + (performance.now() - cur.anchorTs));
+
+function syncClock(positionMs, paused){
+  if (typeof positionMs === "number") cur.positionMs = positionMs;
+  if (typeof paused === "boolean") cur.paused = paused;
+  cur.anchorTs = performance.now();
+}
+
+/* ---- accent colour pulled from the album cover ---- */
+function applyAccent(img){
+  try{
+    const c = document.createElement("canvas"), w=c.width=24, h=c.height=24;
+    c.getContext("2d").drawImage(img,0,0,w,h);
+    const d = c.getContext("2d").getImageData(0,0,w,h).data;
+    let r=0,g=0,b=0,n=0;
+    for (let i=0;i<d.length;i+=4){
+      const rr=d[i],gg=d[i+1],bb=d[i+2];
+      const mx=Math.max(rr,gg,bb), mn=Math.min(rr,gg,bb);
+      const sat=mx-mn;
+      const weight = 1 + sat/64;          // favour vivid pixels for a nicer accent
+      r+=rr*weight; g+=gg*weight; b+=bb*weight; n+=weight;
+    }
+    r/=n; g/=n; b/=n;
+    // lift toward a readable, glowy tone
+    const boost=(v)=>Math.round(Math.min(255, v*0.7+90));
+    document.documentElement.style.setProperty("--accent",
+      `rgb(${boost(r)},${boost(g)},${boost(b)})`);
+  }catch(e){ /* tainted canvas / no CORS: keep default accent */ }
+}
+
+function writeText(t){
+  ui.title.textContent  = t.name || "—";
+  ui.artist.textContent = Array.isArray(t.artist_names) ? t.artist_names.join(", ") : (t.artist_names||"");
+  ui.album.textContent  = t.album_name || "";
+  ui.remaining.textContent = "-" + fmt(cur.durationMs);
+}
+
+function applyArtwork(url){
+  ui.art.onload = () => applyAccent(ui.art);
+  ui.art.src = url;
+  ui.ambient.style.backgroundImage = `url("${url}")`;
+}
+
+let swipeTimer = null;
+function swipeTo(t){
+  const url = t.album_cover_url;
+  // no motion (or no art): swap instantly
+  if (REDUCED || !url){
+    writeText(t);
+    if (url){ applyArtwork(url); ui.ambient.classList.add("on"); }
+    return;
+  }
+  // preload the new cover first so the animation never shows a blank/old frame
+  const pre = new Image();
+  pre.crossOrigin = "anonymous";
+  pre.onload = pre.onerror = () => {
+    clearTimeout(swipeTimer);
+    // 1) current cover exits left, text fades out, wash dips
+    ui.artCard.classList.add("swap-out");
+    ui.info.classList.add("text-out");
+    ui.ambient.classList.remove("on");
+    swipeTimer = setTimeout(() => {
+      // 2) swap content while off-screen
+      writeText(t);
+      applyArtwork(url);
+      // place the new cover off to the right with no transition...
+      ui.artCard.classList.remove("swap-out");
+      ui.artCard.classList.add("swap-pre");
+      void ui.artCard.offsetWidth;            // force reflow so the next change animates
+      // 3) ...then let it glide into place, text and wash back in
+      ui.artCard.classList.remove("swap-pre");
+      ui.info.classList.remove("text-out");
+      ui.ambient.classList.add("on");
+    }, 300);
+  };
+  pre.src = url;
+}
+
+function setTrack(t){
+  if (!t || !t.name){ return; }
+  const changed = t.uri !== cur.uri;
+  cur.uri = t.uri || null;
+  cur.durationMs = t.duration || 0;
+  cur.haveTrack = true;
+  showIdle(false);
+
+  if (changed){
+    swipeTo(t);                 // animated handoff to the new song
+  } else {
+    writeText(t);               // same song (e.g. a metadata correction): no animation
+  }
+}
+
+function setVolume(value, max){
+  if (typeof value !== "number" || typeof max !== "number" || max<=0) return;
+  const pct = Math.round(value/max*100);
+  ui.volFill.style.width = pct + "%";
+  ui.volNum.textContent  = pct + "%";
+}
+
+function setPaused(paused){
+  cur.paused = paused;
+  ui.artCard.classList.toggle("paused", paused);
+  ui.eyebrow.classList.toggle("paused", paused);
+  ui.meter.classList.toggle("paused", paused);
+  ui.eyebrowText.textContent = paused ? "Paused" : "Now Playing";
+}
+
+let idleOn = true;
+function showIdle(on, sub){
+  if (sub) ui.idleSub.textContent = sub;
+  if (on === idleOn) return;
+  idleOn = on;
+  ui.idle.classList.toggle("on", on);
+}
+
+/* ---- render loop: advances the progress bar smoothly ---- */
+function tick(){
+  if (cur.haveTrack && cur.durationMs > 0){
+    const p = livePos();
+    ui.fill.style.width = Math.max(0, Math.min(100, p/cur.durationMs*100)) + "%";
+    ui.elapsed.textContent   = fmt(p);
+    ui.remaining.textContent = "-" + fmt(cur.durationMs - p);
+  }
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+
+/* ---- event stream from go-librespot ---- */
+function handleEvent(type, data){
+  data = data || {};
+  switch(type){
+    case "metadata":
+      setTrack(data);
+      if (typeof data.position === "number") syncClock(data.position, cur.paused);
+      break;
+    case "playing":
+      setPaused(false); syncClock(data.position, false); break;
+    case "paused":
+      setPaused(true);  syncClock(data.position, true);  break;
+    case "seek":
+      syncClock(data.position, cur.paused);
+      if (typeof data.duration === "number"){ cur.durationMs = data.duration; }
+      break;
+    case "volume":
+      setVolume(data.value, data.max); break;
+    case "will_play":
+    case "active":
+      showIdle(false); break;
+    case "not_playing":
+    case "stopped":
+    case "inactive":
+      cur.haveTrack = false; cur.stopped = true;
+      showIdle(true, "Ready to play");
+      break;
+  }
+}
+
+/* ---- one authoritative pull so the screen is correct on load ---- */
+async function pullStatus(){
+  try{
+    const r = await fetch(API_BASE + "/status", {cache:"no-store"});
+    if (!r.ok) return;
+    const s = await r.json();
+    if (s.stopped || !s.track){
+      cur.haveTrack = false; showIdle(true, "Ready to play"); return;
+    }
+    setTrack(s.track);
+    setPaused(!!s.paused);
+    setVolume(s.volume, s.volume_steps);
+    // /status carries no live position; the next metadata/seek/playing event
+    // (or the next track change) snaps the progress bar to the real spot.
+  }catch(e){ /* server not up yet; the poller retries */ }
+}
+
+/* ---- websocket with auto-reconnect ---- */
+let ws=null, retry=0;
+function connect(){
+  try{ ws = new WebSocket(WS_URL); }
+  catch(e){ scheduleReconnect(); return; }
+
+  ws.onopen = () => { retry=0; ui.conn.classList.remove("show"); pullStatus(); };
+  ws.onmessage = (ev) => {
+    try{ const m = JSON.parse(ev.data); handleEvent(m.type, m.data); }catch(e){}
+  };
+  ws.onclose = scheduleReconnect;
+  ws.onerror = () => { try{ ws.close(); }catch(e){} };
+}
+function scheduleReconnect(){
+  ui.conn.classList.add("show");
+  const wait = Math.min(8000, 600 * Math.pow(1.6, retry++));
+  setTimeout(connect, wait);
+}
+
+/* slow safety poll keeps volume / track honest even if an event is missed */
+setInterval(() => { if (ws && ws.readyState === WebSocket.OPEN) pullStatus(); }, 15000);
+
+pullStatus();
+connect();
+
+/* keep the display awake (best-effort; OS-level blanking still needs disabling) */
+if ("wakeLock" in navigator){
+  const lock = () => navigator.wakeLock.request("screen").catch(()=>{});
+  lock(); document.addEventListener("visibilitychange", () => { if (!document.hidden) lock(); });
+}
+</script>
+</body>
+</html>
